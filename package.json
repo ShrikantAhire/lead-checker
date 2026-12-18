@@ -1,0 +1,10 @@
+{
+  "name": "lead-checker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Paste a sales enquiry. Claude says if it is a good lead, shows the proof, and drafts a reply.",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node server.js", "test": "node --test" },
+  "dependencies": { "@anthropic-ai/sdk": "^1.22.0" }
+}

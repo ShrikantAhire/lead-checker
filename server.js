@@ -1,0 +1,83 @@
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { askClaude, isConnected } from './lib/claude.js';
+import { checkAnswer } from './lib/check.js';
+import { SAMPLES } from './lib/samples.js';
+
+const MAX_CHARS = 4000;
+const PER_MINUTE = 6;
+const FILES = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'] };
+
+const send = (res, status, data) => {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+};
+async function readBody(req) {
+  let size = 0;
+  const parts = [];
+  for await (const part of req) {
+    size += part.length;
+    if (size <= 40_000) parts.push(part);
+  }
+  if (size > 40_000) throw new Error('too big');
+  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+}
+
+export function createApp({ ask = askClaude, connected = isConnected, dailyLimit = Number(process.env.DAILY_LIMIT) || 100 } = {}) {
+  let day = '', usedToday = 0, minute = 0, visitors = new Map();
+  const limitMessage = (req) => {
+    const now = new Date();
+    if (now.toISOString().slice(0, 10) !== day) { day = now.toISOString().slice(0, 10); usedToday = 0; }
+    if (Math.floor(now / 60_000) !== minute) { minute = Math.floor(now / 60_000); visitors = new Map(); }
+    const who = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
+    const count = (visitors.get(who) || 0) + 1;
+    visitors.set(who, count);
+    if (count > PER_MINUTE) return 'Too many checks in one minute. Please wait a minute and try again.';
+    if (usedToday >= dailyLimit) return 'Today’s limit is used up. Please try a sample, or come back tomorrow.';
+    usedToday += 1;
+    return '';
+  };
+
+  return http.createServer(async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'");
+    const path = req.url.split('?')[0];
+    try {
+      if (req.method === 'GET' && FILES[path]) {
+        const [file, type] = FILES[path];
+        const body = await readFile(new URL(`./public/${file}`, import.meta.url));
+        res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` });
+        return res.end(body);
+      }
+      if (req.method === 'GET' && path === '/api/status') {
+        return send(res, 200, { connected: connected(), maxChars: MAX_CHARS, samples: SAMPLES.map(({ id, label, enquiry }) => ({ id, label, enquiry })) });
+      }
+      if (req.method === 'POST' && path === '/api/check') {
+        let body;
+        try { body = await readBody(req); } catch { return send(res, 400, { error: 'That enquiry could not be read. Please paste it again.' }); }
+        const enquiry = String(body?.enquiry ?? '').trim();
+        if (!enquiry) return send(res, 400, { error: 'Paste an enquiry first.' });
+        if (enquiry.length > MAX_CHARS) return send(res, 400, { error: `That is too long. Please keep it under ${MAX_CHARS} characters.` });
+        if (!connected()) {
+          const sample = SAMPLES.find((s) => s.enquiry === enquiry);
+          if (sample) return send(res, 200, { ...checkAnswer(sample.answer, enquiry), mode: 'sample' });
+          return send(res, 503, { error: 'Claude is not connected yet, so only the three samples work for now.' });
+        }
+        const limited = limitMessage(req);
+        if (limited) return send(res, 429, { error: limited });
+        return send(res, 200, { ...(await ask(enquiry)), mode: 'claude' });
+      }
+      send(res, 404, { error: 'Page not found.' });
+    } catch (error) {
+      console.error('Request failed:', error.name, error.status ?? '');
+      if (!res.headersSent) send(res, 502, { error: 'Claude could not check this enquiry. Please try again in a minute.' });
+      else res.end();
+    }
+  });
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const port = Number(process.env.PORT) || 3000;
+  createApp().listen(port, '0.0.0.0', () => console.log(`Lead Checker is running on port ${port}. Claude connected: ${isConnected()}`));
+}
