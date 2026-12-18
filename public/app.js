@@ -1,0 +1,68 @@
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
+const TITLES = { qualified: 'Good lead. Call them.', nurture: 'Not ready yet. Stay in touch.', human: 'Unclear. Read it yourself.' };
+const FACTS = { need: 'Need', budget: 'Budget', authority: 'Who decides', timeline: 'Timeline' };
+const result = $('result'), box = $('enquiry'), go = $('go');
+let maxChars = 4000;
+
+const count = () => { $('count').textContent = box.value.length ? `${box.value.length} of ${maxChars} characters` : ''; };
+const showError = (message) => result.replaceChildren(el('p', message, 'error'));
+
+function show(data) {
+  const nodes = [];
+  nodes.push(el('p', data.mode === 'sample' ? 'Sample answer, written in advance. This is not live Claude output.' : 'Checked live by Claude. Please review before you act on it.', 'mode'));
+  nodes.push(el('h2', TITLES[data.decision], `decision ${data.decision}`), el('p', data.reason));
+  nodes.push(el('h3', 'Proof from the enquiry'));
+  const list = el('dl');
+  for (const [key, name] of Object.entries(FACTS)) {
+    const row = el('div'), value = el('dd', '', data.proof[key] ? '' : 'none');
+    value.append(data.proof[key] ? el('mark', data.proof[key]) : 'Not stated');
+    row.append(el('dt', name), value);
+    list.append(row);
+  }
+  nodes.push(list);
+  if (data.missing.length) {
+    const ul = el('ul');
+    data.missing.forEach((q) => ul.append(el('li', q)));
+    nodes.push(el('h3', 'Ask next'), ul);
+  }
+  if (data.reply) {
+    const copy = el('button', 'Copy reply', 'copy');
+    copy.type = 'button';
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(data.reply); copy.textContent = 'Copied'; }
+      catch { copy.textContent = 'Select the text to copy it'; }
+    };
+    nodes.push(el('h3', 'Reply you can send'), el('p', data.reply, 'reply'), copy);
+  }
+  result.replaceChildren(...nodes);
+}
+
+async function check() {
+  if (go.disabled) return;
+  if (!box.value.trim()) { showError('Paste an enquiry first.'); box.focus(); return; }
+  go.disabled = true; go.textContent = 'Checking';
+  result.replaceChildren(el('p', 'Reading the enquiry. This can take a few seconds.', 'empty'));
+  try {
+    const res = await fetch('/api/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enquiry: box.value }) });
+    const data = await res.json();
+    res.ok ? show(data) : showError(data.error);
+  } catch { showError('The connection failed. Check your internet and try again.'); }
+  go.disabled = false; go.textContent = 'Check this lead';
+  if (matchMedia('(max-width:820px)').matches) result.scrollIntoView({ block: 'start' });
+}
+
+$('form').onsubmit = (event) => { event.preventDefault(); check(); };
+box.oninput = count;
+try {
+  const status = await (await fetch('/api/status')).json();
+  maxChars = status.maxChars;
+  $('status').textContent = status.connected ? 'Claude connected' : 'Sample mode';
+  $('status').classList.toggle('on', status.connected);
+  for (const sample of status.samples) {
+    const button = el('button', sample.label);
+    button.type = 'button';
+    button.onclick = () => { if (go.disabled) return; box.value = sample.enquiry; count(); check(); };
+    $('samples').append(button);
+  }
+} catch { $('status').textContent = 'Not connected'; }
