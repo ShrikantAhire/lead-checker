@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { askClaude, isConnected } from './lib/claude.js';
+import { activeAi } from './lib/ai.js';
 import { checkAnswer } from './lib/check.js';
 import { SAMPLES } from './lib/samples.js';
 
@@ -24,7 +24,7 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
 
-export function createApp({ ask = askClaude, connected = isConnected, dailyLimit = Number(process.env.DAILY_LIMIT) || 100 } = {}) {
+export function createApp({ getAi = activeAi, dailyLimit = Number(process.env.DAILY_LIMIT) || 100 } = {}) {
   let day = '', usedToday = 0, minute = 0, visitors = new Map();
   const limitMessage = (req) => {
     const now = new Date();
@@ -51,7 +51,7 @@ export function createApp({ ask = askClaude, connected = isConnected, dailyLimit
         return res.end(body);
       }
       if (req.method === 'GET' && path === '/api/status') {
-        return send(res, 200, { connected: connected(), maxChars: MAX_CHARS, samples: SAMPLES.map(({ id, label, enquiry }) => ({ id, label, enquiry })) });
+        return send(res, 200, { ai: getAi()?.name ?? '', maxChars: MAX_CHARS, samples: SAMPLES.map(({ id, label, enquiry }) => ({ id, label, enquiry })) });
       }
       if (req.method === 'POST' && path === '/api/check') {
         let body;
@@ -59,25 +59,28 @@ export function createApp({ ask = askClaude, connected = isConnected, dailyLimit
         const enquiry = String(body?.enquiry ?? '').trim();
         if (!enquiry) return send(res, 400, { error: 'Paste an enquiry first.' });
         if (enquiry.length > MAX_CHARS) return send(res, 400, { error: `That is too long. Please keep it under ${MAX_CHARS} characters.` });
-        if (!connected()) {
+        const ai = getAi();
+        if (!ai) {
           const sample = SAMPLES.find((s) => s.enquiry === enquiry);
           if (sample) return send(res, 200, { ...checkAnswer(sample.answer, enquiry), mode: 'sample' });
-          return send(res, 503, { error: 'Claude is not connected yet, so only the three samples work for now.' });
+          return send(res, 503, { error: 'No AI is connected yet, so only the three samples work for now.' });
         }
         const limited = limitMessage(req);
         if (limited) return send(res, 429, { error: limited });
-        return send(res, 200, { ...(await ask(enquiry)), mode: 'claude' });
+        return send(res, 200, { ...(await ai.ask(enquiry)), mode: 'live', ai: ai.name });
       }
       send(res, 404, { error: 'Page not found.' });
     } catch (error) {
       console.error('Request failed:', error.name, error.status ?? '');
-      if (!res.headersSent) send(res, 502, { error: 'Claude could not check this enquiry. Please try again in a minute.' });
+      const keyProblem = error.status === 401 || error.status === 403;
+      if (!res.headersSent) send(res, 502, { error: keyProblem ? 'The AI key was not accepted. The site owner needs to check it.' : 'The AI is busy or could not check this enquiry. Please try again in a minute.' });
       else res.end();
     }
   });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  try { process.loadEnvFile(); } catch { /* no .env file, for example on Render */ }
   const port = Number(process.env.PORT) || 3000;
-  createApp().listen(port, '0.0.0.0', () => console.log(`Lead Checker is running on port ${port}. Claude connected: ${isConnected()}`));
+  createApp().listen(port, '0.0.0.0', () => console.log(`Lead Checker is running on port ${port}. AI: ${activeAi()?.name ?? 'none, sample mode'}`));
 }

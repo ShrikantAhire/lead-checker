@@ -10,7 +10,7 @@ const showError = (message) => result.replaceChildren(el('p', message, 'error'))
 
 function show(data) {
   const nodes = [];
-  nodes.push(el('p', data.mode === 'sample' ? 'Sample answer, written in advance. This is not live Claude output.' : 'Checked live by Claude. Please review before you act on it.', 'mode'));
+  nodes.push(el('p', data.mode === 'sample' ? 'Sample answer, written in advance. This is not live AI output.' : `Checked live by ${data.ai}. Please review before you act on it.`, 'mode'));
   nodes.push(el('h2', TITLES[data.decision], `decision ${data.decision}`), el('p', data.reason));
   nodes.push(el('h3', 'Proof from the enquiry'));
   const list = el('dl');
@@ -57,8 +57,9 @@ box.oninput = count;
 try {
   const status = await (await fetch('/api/status')).json();
   maxChars = status.maxChars;
-  $('status').textContent = status.connected ? 'Claude connected' : 'Sample mode';
-  $('status').classList.toggle('on', status.connected);
+  $('status').textContent = status.ai ? `${status.ai} connected` : 'Sample mode';
+  $('status').classList.toggle('on', Boolean(status.ai));
+  if (status.ai === 'Gemini') $('note').textContent = 'Test version: use made-up enquiries only. Google may use text sent on its free plan to improve its products.';
   for (const sample of status.samples) {
     const button = el('button', sample.label);
     button.type = 'button';

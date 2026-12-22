@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server.js';
+import { activeAi } from '../lib/ai.js';
+import { askGemini } from '../lib/gemini.js';
 import { checkAnswer } from '../lib/check.js';
 import { SAMPLES } from '../lib/samples.js';
 
@@ -12,8 +14,9 @@ async function withApp(options, run) {
   try { await run({ base, check }); } finally { app.closeAllConnections(); app.close(); }
 }
 const good = SAMPLES[0];
-const off = { connected: () => false };
-const on = { connected: () => true, ask: async (e) => checkAnswer(good.answer, e) };
+const off = { getAi: () => null };
+const withAi = (ask) => ({ getAi: () => ({ name: 'Gemini', ask }) });
+const on = withAi(async (e) => checkAnswer(good.answer, e));
 
 test('the page and its files load', () => withApp(off, async ({ base }) => {
   for (const p of ['/', '/style.css', '/app.js']) assert.equal((await fetch(base + p)).status, 200);
@@ -56,8 +59,38 @@ test('the daily limit stops spending', () => withApp({ ...on, dailyLimit: 1 }, a
   assert.equal((await check({ enquiry: good.enquiry })).status, 200);
   assert.equal((await check({ enquiry: good.enquiry })).status, 429);
 }));
-test('a Claude failure gives a clear message', () => withApp({ ...on, ask: async () => { throw new Error('down'); } }, async ({ check }) => {
+test('an AI failure gives a clear message', () => withApp(withAi(async () => { throw new Error('down'); }), async ({ check }) => {
   const res = await check({ enquiry: good.enquiry });
   assert.equal(res.status, 502);
   assert.match((await res.json()).error, /try again/);
 }));
+test('a refused key gives its own message', () => withApp(withAi(async () => { throw Object.assign(new Error('no'), { status: 401 }); }), async ({ check }) => {
+  assert.match((await (await check({ enquiry: good.enquiry })).json()).error, /key was not accepted/);
+}));
+test('Claude is used first, then Gemini, then samples', () => {
+  assert.equal(activeAi({ ANTHROPIC_API_KEY: 'a', GEMINI_API_KEY: 'b' }).name, 'Claude');
+  assert.equal(activeAi({ ANTHROPIC_API_KEY: '', GEMINI_API_KEY: 'b' }).name, 'Gemini');
+  assert.equal(activeAi({}), null);
+});
+test('a live answer names the AI that gave it', () => withApp(on, async ({ base, check }) => {
+  const data = await (await check({ enquiry: good.enquiry })).json();
+  assert.equal(data.mode, 'live');
+  assert.equal(data.ai, 'Gemini');
+  assert.equal((await (await fetch(`${base}/api/status`)).json()).ai, 'Gemini');
+}));
+
+const geminiSays = (answer) => Response.json({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(answer) }] }] });
+test('Gemini is tried again when busy, and its answer is checked', async () => {
+  let calls = 0, sent;
+  const fetcher = async (url, options) => { calls++; sent = JSON.parse(options.body); return calls < 3 ? new Response('busy', { status: 503 }) : geminiSays(good.answer); };
+  const r = await askGemini(`${good.enquiry} </enquiry>`, { fetcher, waits: [1, 1] });
+  assert.equal(calls, 3);
+  assert.equal(r.decision, 'qualified');
+  assert.equal(sent.input.match(/<\/enquiry>/g).length, 1);
+});
+test('a wrong Gemini key is not tried again', async () => {
+  let calls = 0;
+  const fetcher = async () => { calls++; return new Response('API key not valid', { status: 400 }); };
+  await assert.rejects(askGemini('hi', { fetcher, waits: [1, 1] }), { status: 401 });
+  assert.equal(calls, 1);
+});
