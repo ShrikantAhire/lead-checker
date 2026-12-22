@@ -60,7 +60,9 @@ function show(data) {
       try { await navigator.clipboard.writeText(data.reply); copy.textContent = 'Copied'; }
       catch { copy.textContent = 'Select the text to copy it'; }
     };
-    nodes.push(el('h3', 'Reply you can send'), el('p', data.reply, 'reply'), copy);
+    nodes.push(el('h3', 'Reply you can send'), el('p', data.reply, 'reply'));
+    if (data.replyWarning) nodes.push(el('p', 'Check this reply before you send it. It may promise a result or a date.', 'warn'));
+    nodes.push(copy);
   }
   if (notionOn) nodes.push(saveButton(data));
   result.replaceChildren(...nodes);

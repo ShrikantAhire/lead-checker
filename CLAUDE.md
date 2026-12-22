@@ -15,7 +15,7 @@ A salesperson pastes in one enquiry. The AI (Claude or Gemini) decides if it is 
 - `lib/ai.js`: picks the AI. Claude if its key is set, otherwise Gemini, otherwise sample mode
 - `lib/claude.js` and `lib/gemini.js`: the API calls. Claude uses a beta server-side fallback header.
 - `lib/schema.js`: the instructions and strict JSON answer format both AIs share. `wrap()` escapes `<` so an enquiry cannot break out of its tags.
-- `lib/check.js`: checks the AI's answer before anyone sees it. It removes quotes not found in the enquiry, turns `qualified` into `human` unless the proof shows a need plus a budget or timeline, caps next questions at 3, and rejects unknown decisions (the user sees an error).
+- `lib/check.js`: checks the AI's answer before anyone sees it. It removes quotes not found in the enquiry, flags a reply that promises a result or a date (`PROMISE`, shown as a warning), turns `qualified` into `human` unless the proof shows a need plus a budget or timeline, caps next questions at 3, and rejects unknown decisions (the user sees an error).
 - `lib/notion.js`: saves a checked lead to the Notion Lead Log. The app is an MCP client: it starts Notion's official MCP server (`@notionhq/notion-mcp-server`) and calls its tools `API-retrieve-a-database`, `API-retrieve-a-data-source` and `API-post-page`. It writes only fields the Lead Log has. Needs `NOTION_TOKEN` and `NOTION_DATABASE_ID`; without them the Save button is hidden.
 - `lib/samples.js`: three made-up enquiries with answers written in advance
 - `prompts/system-prompt.md`: the instructions the AI follows
@@ -38,5 +38,5 @@ A salesperson pastes in one enquiry. The AI (Claude or Gemini) decides if it is 
 
 ## Status
 - Week 5: page, samples, checks and tests are done.
-- Week 6: Gemini connected locally, 12 of 12 test enquiries right (22 Dec 2026). Save to Notion through MCP built and tested with fakes (19 tests pass).
-- Next: real Notion save with a made-up lead, keys on Render, Friday Routine, polish, Gamma deck, demo.
+- Week 6 (22 Dec 2026): live on Render with Gemini and Save to Notion through MCP. 12 of 12 test enquiries right, 0 replies with a promise. 20 tests pass. Friday Routine (Claude) now reports leads saved from Lead Checker.
+- Next: Gamma deck, demo video, submit.

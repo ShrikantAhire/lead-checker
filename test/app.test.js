@@ -147,3 +147,7 @@ test('the save calls the Notion MCP tools in order', async () => {
   assert.deepEqual(calls, ['API-retrieve-a-database', 'API-retrieve-a-data-source', 'API-post-page']);
   assert.equal(out.url, 'https://www.notion.so/page');
 });
+test('a reply that promises a result or a date is flagged', () => {
+  assert.equal(checkAnswer({ ...good.answer, reply: 'We can definitely deliver within six weeks.' }, good.enquiry).replyWarning, true);
+  assert.equal(checkAnswer({ ...good.answer, reply: 'We would be glad to discuss this on a short call.' }, good.enquiry).replyWarning, false);
+});
