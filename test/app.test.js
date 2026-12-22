@@ -5,6 +5,7 @@ import { activeAi } from '../lib/ai.js';
 import { askGemini } from '../lib/gemini.js';
 import { checkAnswer } from '../lib/check.js';
 import { SAMPLES } from '../lib/samples.js';
+import { buildProperties, saveLead } from '../lib/notion.js';
 
 async function withApp(options, run) {
   const app = createApp(options);
@@ -93,4 +94,56 @@ test('a wrong Gemini key is not tried again', async () => {
   const fetcher = async () => { calls++; return new Response('API key not valid', { status: 400 }); };
   await assert.rejects(askGemini('hi', { fetcher, waits: [1, 1] }), { status: 401 });
   assert.equal(calls, 1);
+});
+
+// Saving to Notion through MCP. A fake MCP call stands in for Notion, so no token is needed.
+const FIELDS = {
+  Lead: { type: 'title' }, Decision: { type: 'select', select: { options: [{ name: 'Qualified' }, { name: 'Human review' }] } },
+  Source: { type: 'select', select: { options: [] } }, Message: { type: 'rich_text' }, Need: { type: 'rich_text' },
+  Budget: { type: 'rich_text' }, Received: { type: 'date' }, Phone: { type: 'rich_text' },
+};
+const saveTo = (store) => ({ ready: () => true, save: async (lead) => { store.push(lead); return { url: 'https://www.notion.so/abc' }; } });
+const save = (base, body) => fetch(`${base}/api/save`, { method: 'POST', body: JSON.stringify(body) });
+
+test('a checked lead is saved, with the proof checked again first', async () => {
+  const store = [];
+  await withApp({ ...off, notion: saveTo(store) }, async ({ base }) => {
+    const fake = { ...good.answer, proof: { ...good.answer.proof, budget: 'one crore' } };
+    const res = await save(base, { enquiry: good.enquiry, answer: fake, mode: 'sample' });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).url, 'https://www.notion.so/abc');
+    assert.equal(store[0].answer.proof.budget, '');
+    assert.equal(store[0].source, 'Lead Checker (sample)');
+  });
+});
+test('saving is refused when Notion is not set up, or the answer is broken', () => withApp(off, async ({ base }) => {
+  assert.equal((await save(base, { enquiry: good.enquiry, answer: good.answer })).status, 503);
+  await withApp({ ...off, notion: saveTo([]) }, async ({ base: b }) => {
+    assert.equal((await save(b, { enquiry: good.enquiry, answer: { decision: 'maybe' } })).status, 400);
+    assert.equal((await save(b, { enquiry: '', answer: good.answer })).status, 400);
+  });
+}));
+test('only fields the Lead Log has are written, and choices match its options', () => {
+  const answer = checkAnswer(good.answer, good.enquiry);
+  const props = buildProperties(FIELDS, { enquiry: good.enquiry, answer, source: 'Lead Checker (Gemini)' });
+  assert.ok(props.Lead.title[0].text.content.startsWith('Lead Checker: '));
+  assert.equal(props.Decision.select.name, 'Qualified');
+  assert.equal(props.Message.rich_text[0].text.content, good.enquiry);
+  assert.equal(props.Reason, undefined);
+  assert.equal(props.Phone, undefined);
+  const human = buildProperties(FIELDS, { enquiry: 'hi', answer: { ...answer, decision: 'human' }, source: 'x' });
+  assert.equal(human.Decision.select.name, 'Human review');
+});
+test('the save calls the Notion MCP tools in order', async () => {
+  const calls = [];
+  const call = async (name, args) => {
+    calls.push(name);
+    if (name === 'API-retrieve-a-database') return { data_sources: [{ id: 'ds1' }] };
+    if (name === 'API-retrieve-a-data-source') return { properties: FIELDS };
+    assert.equal(args.parent.database_id, 'db1');
+    return { url: 'https://www.notion.so/page' };
+  };
+  const out = await saveLead({ enquiry: good.enquiry, answer: checkAnswer(good.answer, good.enquiry), source: 's' }, { call, env: { NOTION_DATABASE_ID: 'db1' } });
+  assert.deepEqual(calls, ['API-retrieve-a-database', 'API-retrieve-a-data-source', 'API-post-page']);
+  assert.equal(out.url, 'https://www.notion.so/page');
 });

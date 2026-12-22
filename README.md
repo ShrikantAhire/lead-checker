@@ -21,6 +21,14 @@ On Gemini's free plan, Google may use the text to improve its products, so paste
 
 `CLAUDE_MODEL`, `GEMINI_MODEL` and `DAILY_LIMIT` are optional. The limit counter lives in memory and resets whenever the app restarts or sleeps, so if you use Claude, also set a spending limit in the Claude Console.
 
+## Save leads to Notion (optional)
+The Save button sends a checked lead to a Notion database through Notion's official MCP server, which the app starts by itself.
+1. In Notion, open Settings, then Connections, then Develop or manage integrations. Create an internal integration and copy its secret.
+2. Open your lead database, click the three dots, then Connections, and add the integration.
+3. Set `NOTION_TOKEN` to the secret and `NOTION_DATABASE_ID` to the database ID (the 32 characters in its link).
+
+The app writes only the fields your database has, out of: a title, Decision, Source, Message, Reason, Next step, Need, Budget, Authority, Timeline and Received. Without the two settings the Save button is hidden.
+
 ## Put it on Render
 1. Put these files in a GitHub repository. Leave out `node_modules` and `.env`.
 2. In Render, choose **New**, then **Web Service**, and pick the repository.

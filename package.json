@@ -4,7 +4,17 @@
   "private": true,
   "type": "module",
   "description": "Paste a sales enquiry. The AI says if it is a good lead, shows the proof, and drafts a reply.",
-  "engines": { "node": ">=20.12" },
-  "scripts": { "start": "node server.js", "test": "node --test", "try-leads": "node eval/run.js" },
-  "dependencies": { "@anthropic-ai/sdk": "^1.22.0" }
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "try-leads": "node eval/run.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@notionhq/notion-mcp-server": "^2.7.0"
+  }
 }
